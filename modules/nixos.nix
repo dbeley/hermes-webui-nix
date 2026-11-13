@@ -7,7 +7,7 @@
 }:
 let
   cfg = config.services.hermes-webui;
-  hermesAgent = import ../pkgs/hermes-agent.nix { inherit llm-agents pkgs; };
+  hermesAgent = llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.hermes-agent;
 in
 {
   options.services.hermes-webui = {

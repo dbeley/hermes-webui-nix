@@ -7,7 +7,6 @@
 ```
 ├── flake.nix                 # Entry point: packages, modules, overlays, apps
 ├── pkgs/hermes-webui.nix     # Package derivation: fetch, install, wrap
-├── pkgs/hermes-agent.nix     # llm-agents hermes-agent + relaxed dep pins
 ├── modules/nixos.nix         # NixOS module: firewall, lingering
 ├── modules/home-manager.nix  # Home Manager module: user services, config
 ├── .github/workflows/        # CI: weekly auto-update with PR
@@ -26,7 +25,7 @@ No build system beyond `nix build` / `nix flake check`. No tests.
 
 1. **Package** (`pkgs/hermes-webui.nix`): Fetches the upstream GitHub release and installs the same runtime tree upstream's own `nix/packages.nix` ships: `api/`, `static/`, `server.py`, `bootstrap.py`, `managed_agent_startup.py`, `mcp_server.py`, `requirements.txt`, plus a generated `api/_version.py`. Wrapped with Python deps (`pyyaml`, `cryptography`).
 
-2. **Agent package** (`pkgs/hermes-agent.nix`): `llm-agents`' `hermes-agent` with two `pythonRelaxDeps` entries, because upstream pins `prompt_toolkit==3.0.52` / `markdown==3.10.2` while current nixpkgs ships newer patch versions and `pythonRuntimeDepsCheckHook` would abort the build.
+2. **Agent package**: `llm-agents`' `hermes-agent`, used as-is (re-exported as `packages.${system}.hermes-agent` so both modules and users pick the same build). llm-agents already relaxes the pins that used to force a local override (`prompt_toolkit`, `markdown`).
 
 3. **NixOS module** (`modules/nixos.nix`): Opens firewall port, enables user lingering.
 
@@ -62,7 +61,7 @@ No build system beyond `nix build` / `nix flake check`. No tests.
 ## Flake Outputs
 
 - `packages.${system}.hermes-webui` — the package
-- `packages.${system}.hermes-agent` — the relaxed-pin agent package used by the modules
+- `packages.${system}.hermes-agent` — llm-agents' agent package re-exported for the modules
 - `apps.${system}.hermes-webui` — `nix run`
 - `nixosModules.default` / `nixosModules.hermes-webui`
 - `homeModules.default` / `homeModoles.hermes-webui`
@@ -166,7 +165,7 @@ tr '\0' '\n' < /proc/$(pgrep -f 'gateway run' | head -1)/environ \
 ## Notes for Maintainers
 
 - The `flake.lock` pins `llm-agents.nix` — version bumps of `hermes-webui` don't affect the agent version.
-- `pkgs/hermes-agent.nix` only relaxes two `==` pins. When `nix build .#hermes-agent` succeeds without it, delete the file, the `pkgs` lookup and the helper imports in both modules.
+- There is deliberately no local `hermes-agent` override any more: llm-agents' own `pythonRelaxDeps` covers the `==` pins that nixpkgs bumped. If a future agent release reintroduces a pin nixpkgs breaks, add the override back as a small `overridePythonAttrs` helper rather than a forked package file.
 - When bumping `hermes-webui`, diff the upstream release's top-level files against `installPhase`: new Python entry points (like `managed_agent_startup.py` in v0.52) must be installed or the server fails to import.
 - `passwordFile` is read at runtime (shell `cat` in the start script), keeping secrets out of the Nix store.
 - The start script's `HERMES_PYTHON` extraction (`grep -oP "HERMES_PYTHON='\K[^']+"`) depends on the `hermes` wrapper's internal format — fragile if the upstream agent changes its wrapper.

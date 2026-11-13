@@ -35,7 +35,7 @@
         in
         {
           hermes-webui = pkgs.callPackage ./pkgs/hermes-webui.nix { };
-          hermes-agent = import ./pkgs/hermes-agent.nix { inherit llm-agents pkgs; };
+          hermes-agent = llm-agents.packages.${system}.hermes-agent;
           default = self.packages.${system}.hermes-webui;
         }
       );
