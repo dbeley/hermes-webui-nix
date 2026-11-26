@@ -13,13 +13,13 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "hermes-webui";
-  version = "0.52.667";
+  version = "0.52.735";
 
   src = fetchFromGitHub {
     owner = "nesquena";
     repo = "hermes-webui";
     rev = "v${finalAttrs.version}";
-    hash = "sha256-qocCij8bTDxdoH3CKblI31ifQM4IILt5ghoRkgPutFo=";
+    hash = "sha256-HzB6wOBJ+9OdpNiTiEW7YiegfAD7Cl7MQF1W0kLA3rc=";
   };
 
   nativeBuildInputs = [ makeWrapper ];
