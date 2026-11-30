@@ -54,6 +54,7 @@ No build system beyond `nix build` / `nix flake check`. No tests.
 | `passwordFile` | nullOr str | null | Runtime path, not store |
 | `package` | package | this flake | |
 | `agentPackage` | package | from llm-agents | |
+| `agentSourceRoot` | nullOr str | null | Agent dir (with `run_agent.py`); derived from `agentPackage` when null |
 | `removeStaleDropins` | bool | true | Purge unmanaged `*.service.d/` drop-ins for both units on activation |
 | `browser.local.enable` | bool | false | Add nixpkgs chromium + `AGENT_BROWSER_EXECUTABLE_PATH` for tool browser / browser-cdp |
 | `browser.local.executable` | nullOr str | null | Override the browser binary (e.g. unfree Google Chrome); skips the chromium dep |
@@ -136,6 +137,38 @@ The `browser-use` backend is a separate case: by default it runs the
 `home.packages` — and only uses a cloud browser when `BROWSER_USE_API_KEY` is
 set. It needs no browser binary from `browser.local`, but it does need
 `agent-browser` on the service `PATH`.
+
+## Known Pitfall: `HERMES_WEBUI_AGENT_DIR` must name a real directory
+
+llm-agents ships `hermes-agent` as a **wrapper**: the Python sources live in the
+separate `hermes-agent-unwrapped` derivation, and `bin/hermes` exports their real
+location as `HERMES_PYTHON_SRC_ROOT`. The wrapper contains no
+`lib/python3.X/site-packages` at all.
+
+The module must therefore not hardcode
+`${agentPackage}/${pkgs.python3.sitePackages}`. A non-blank
+`HERMES_WEBUI_AGENT_DIR` always wins over the WebUI's own runtime discovery
+(`managed_agent_startup.py`), so a wrong-but-non-empty value suppresses
+discovery: the server starts healthy and every chat fails with
+
+```
+AIAgent not available -- check that hermes-agent is on sys.path
+```
+
+even though `hermes-agent` *is* on `sys.path` as an empty directory. The module
+resolves the directory as: option `agentSourceRoot` → existing
+`site-packages` in `agentPackage` → `HERMES_PYTHON_SRC_ROOT` parsed from
+`agentPackage/bin/hermes` → the conventional path as a last resort.
+
+Verify the exported value with:
+
+```bash
+nix eval --json .#nixosConfigurations.<host>.config.home-manager.users.<user>\
+.systemd.user.services.hermes-webui.Service.Environment \
+  | jq -r '.[] | select(test("AGENT_DIR|PYTHONPATH"))'
+```
+
+and that the path contains `run_agent.py`.
 
 ## Known Pitfall: the service `PATH` must include the Home Manager profile
 

@@ -12,6 +12,47 @@ let
 
   hermes-webui = pkgs.callPackage ../pkgs/hermes-webui.nix { };
 
+  # Directory holding the agent's Python modules (the one with run_agent.py).
+  #
+  # llm-agents' `hermes-agent` is a wrapper: the sources live in the separate
+  # `hermes-agent-unwrapped` derivation, and the wrapper exports their real
+  # location as HERMES_PYTHON_SRC_ROOT. So
+  #   ${agentPackage}/${pkgs.python3.sitePackages}
+  # names a path that does not exist in the store. That is not a harmless
+  # miss: a *non-blank* HERMES_WEBUI_AGENT_DIR always wins over the WebUI's
+  # runtime discovery, so the server starts healthy and then every chat fails
+  # with "AIAgent not available".
+  #
+  # Resolve, in order: the configured override, the conventional
+  # site-packages path (unwrapped agent package), the value the wrapper
+  # declares, and finally the conventional path as a last-resort guess.
+  wrapperAgentSrcRoot =
+    let
+      wrapper = "${cfg.agentPackage}/bin/hermes";
+      prefix = "export HERMES_PYTHON_SRC_ROOT=";
+      declared = lib.findFirst (lib.hasPrefix prefix) null (
+        lib.splitString "\n" (builtins.readFile wrapper)
+      );
+    in
+    if !(builtins.pathExists wrapper) || declared == null then
+      null
+    else
+      lib.removeSuffix "'" (lib.removePrefix "'" (lib.removePrefix prefix declared));
+
+  derivedAgentSrcRoot =
+    let
+      conventional = "${cfg.agentPackage}/${pkgs.python3.sitePackages}";
+    in
+    if builtins.pathExists conventional then conventional else wrapperAgentSrcRoot;
+
+  agentSrcRoot =
+    if cfg.agentSourceRoot != null then
+      cfg.agentSourceRoot
+    else if derivedAgentSrcRoot != null then
+      derivedAgentSrcRoot
+    else
+      "${cfg.agentPackage}/${pkgs.python3.sitePackages}";
+
   # Explicit executable wins; otherwise nixpkgs chromium. null → no local browser.
   browserExecutable =
     if cfg.browser.local.executable != null then
@@ -40,8 +81,9 @@ let
 
   # Declared env that must be authoritative even if a stale systemd drop-in
   # leaks Environment= values (see removeStaleDropins).
-  browserEnvEntry = lib.optional (browserExecutable != null)
-    "AGENT_BROWSER_EXECUTABLE_PATH=${browserExecutable}";
+  browserEnvEntry = lib.optional (
+    browserExecutable != null
+  ) "AGENT_BROWSER_EXECUTABLE_PATH=${browserExecutable}";
   browserEnvExport = lib.optionalString (browserExecutable != null) ''
     export AGENT_BROWSER_EXECUTABLE_PATH="${browserExecutable}"
   '';
@@ -98,6 +140,28 @@ in
       default = hermesAgent;
       defaultText = lib.literalExpression "llm-agents.packages.\\${pkgs.system}.hermes-agent";
       description = "The hermes-agent package to use.";
+    };
+
+    agentSourceRoot = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/nix/store/…-hermes-agent-unwrapped-0.23.0/lib/python3.14/site-packages";
+      description = ''
+        Directory containing the agent's Python modules (the directory with
+        <filename>run_agent.py</filename>), exported as
+        <envar>HERMES_WEBUI_AGENT_DIR</envar> and added to
+        <envar>PYTHONPATH</envar>.
+
+        By default it is derived from <option>agentPackage</option>: its
+        <filename>site-packages</filename> when that exists (unwrapped
+        package), otherwise the <envar>HERMES_PYTHON_SRC_ROOT</envar> the
+        package's <filename>bin/hermes</filename> wrapper declares (what
+        llm-agents' wrapped <literal>hermes-agent</literal> needs).
+
+        This must name a real directory. A non-blank but wrong value wins over
+        the WebUI's own agent discovery, and every chat then fails with
+        <literal>AIAgent not available</literal>.
+      '';
     };
 
     environmentFile = lib.mkOption {
@@ -182,10 +246,14 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    home.packages =
-      [ cfg.agentPackage pkgs.agent-browser pkgs.docker pkgs.nodejs pkgs.ripgrep ]
-      ++ lib.optional (browserExecutable != null && cfg.browser.local.executable == null)
-        pkgs.chromium;
+    home.packages = [
+      cfg.agentPackage
+      pkgs.agent-browser
+      pkgs.docker
+      pkgs.nodejs
+      pkgs.ripgrep
+    ]
+    ++ lib.optional (browserExecutable != null && cfg.browser.local.executable == null) pkgs.chromium;
 
     # Gateway service — defined here (Home Manager) so systemd user service
     # enable symlinks (default.target.wants/) are created correctly at activation.
@@ -206,7 +274,8 @@ in
         Environment = [
           "PATH=${servicePath}"
           "HERMES_HOME=%h/.hermes"
-        ] ++ browserEnvEntry;
+        ]
+        ++ browserEnvEntry;
         EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
         WorkingDirectory = "%h/.hermes";
         # Run through a start script so the declared environment always wins:
@@ -251,11 +320,12 @@ in
         Environment = [
           "HERMES_WEBUI_HOST=${cfg.host}"
           "HERMES_WEBUI_PORT=${toString cfg.port}"
-          "HERMES_WEBUI_AGENT_DIR=${cfg.agentPackage}/${pkgs.python3.sitePackages}"
-          "PYTHONPATH=${cfg.agentPackage}/${pkgs.python3.sitePackages}"
+          "HERMES_WEBUI_AGENT_DIR=${agentSrcRoot}"
+          "PYTHONPATH=${agentSrcRoot}"
           "HERMES_BUNDLED_PLUGINS=${cfg.agentPackage}/share/hermes/plugins"
           "PATH=${servicePath}"
-        ] ++ browserEnvEntry;
+        ]
+        ++ browserEnvEntry;
         EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
         ExecStart =
           let
@@ -266,8 +336,8 @@ in
               # start script wins over both). See removeStaleDropins.
               export HERMES_WEBUI_HOST="${cfg.host}"
               export HERMES_WEBUI_PORT=${toString cfg.port}
-              export HERMES_WEBUI_AGENT_DIR="${cfg.agentPackage}/${pkgs.python3.sitePackages}"
-              export PYTHONPATH="${cfg.agentPackage}/${pkgs.python3.sitePackages}"
+              export HERMES_WEBUI_AGENT_DIR="${agentSrcRoot}"
+              export PYTHONPATH="${agentSrcRoot}"
               export HERMES_BUNDLED_PLUGINS="${cfg.agentPackage}/share/hermes/plugins"
               ${browserEnvExport}
 
