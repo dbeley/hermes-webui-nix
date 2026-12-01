@@ -15,35 +15,67 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v27
+        uses: cachix/install-nix-action@v32
         with:
           nix_path: nixpkgs=channel:nixpkgs-unstable
 
+      # nix-update --commit and the flake.lock commit below both need an
+      # identity; actions/checkout leaves none configured.
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # nix-update below only tracks the hermes-webui release. Without this the
+      # flake inputs (nixpkgs, llm-agents) never move, so the agent build and
+      # Python deps drift behind. Committed separately; a broken bump then fails
+      # this PR's build instead of landing unnoticed.
+      - name: Update flake inputs
+        run: |
+          nix flake update
+          if ! git diff --quiet -- flake.lock; then
+            git add flake.lock
+            git commit -m "update: flake inputs"
+          fi
+
       - name: Run nix-update
         run: |
+          # --flake: this repo is a flake, not a nixpkgs-style tree; without it
+          # nix-update imports the repo root as default.nix and dies in eval.
+          # --version=stable: bare --version crashes nix-update (it expects a
+          # value), and "stable" is also what we want — upstream also publishes
+          # exp-v* pre-release tags that must not be picked up.
           nix shell nixpkgs#nix-update -c nix-update \
-            --version \
+            --flake \
+            --version=stable \
             --override-filename pkgs/hermes-webui.nix \
             --build \
             --commit \
             hermes-webui
 
+      # nix-update only builds the package; module eval breakage (a new
+      # server.py import that installPhase doesn't copy, say) would otherwise
+      # only show up on a user's machine.
+      - name: Check flake outputs
+        run: nix flake check
+
       - name: Check for changes
         id: changes
         run: |
-          if git rev-parse HEAD~1 >/dev/null 2>&1; then
-            if [ -z "$(git diff --name-only HEAD~1 HEAD)" ]; then
-              echo "changed=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "changed=true" >> "$GITHUB_OUTPUT"
-              echo "commit_msg=$(git log -1 --pretty=%s)" >> "$GITHUB_OUTPUT"
-            fi
-          else
+          # Compare against the branch tip we checked out, not HEAD~1: when
+          # nothing was bumped, a HEAD~1 diff still shows the previous real
+          # commit and would open an empty PR.
+          if [ -z "$(git diff --name-only "$BASE_SHA" HEAD)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "commit_msg=$(git log -1 --pretty=%s)" >> "$GITHUB_OUTPUT"
           fi
+        env:
+          BASE_SHA: ${{ github.sha }}
 
       - name: Create pull request
         if: steps.changes.outputs.changed == 'true'
@@ -55,12 +87,15 @@ jobs:
             --base master \
             --head auto-update/${{ github.run_id }} \
             --title "$(git log -1 --pretty=%s)" \
-            --body "Automated version bump created by the weekly auto-update workflow.
+            --body "Automated update created by the weekly auto-update workflow.
 
-          $(git log -1 --pretty=%b)
+          Commits:
+
+          $(git log --pretty='- %s' "$BASE_SHA"..HEAD)
 
           ---
           Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
             --label "dependencies"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.sha }}
