@@ -23,7 +23,7 @@ No build system beyond `nix build` / `nix flake check`. No tests.
 
 ## Key Architecture
 
-1. **Package** (`pkgs/hermes-webui.nix`): Fetches the upstream GitHub release and installs the same runtime tree upstream's own `nix/packages.nix` ships: `api/`, `static/`, `server.py`, `bootstrap.py`, `managed_agent_startup.py`, `mcp_server.py`, `requirements.txt`, plus a generated `api/_version.py`. Wrapped with Python deps (`pyyaml`, `cryptography`).
+1. **Package** (`pkgs/hermes-webui.nix`): Fetches the upstream GitHub release and installs the same runtime tree upstream's own `nix/packages.nix` ships: `api/`, `static/`, `server.py`, `bootstrap.py`, `managed_agent_startup.py`, `startup_memory_limits.py`, `mcp_server.py`, `requirements.txt`, plus a generated `api/_version.py`. Wrapped with Python deps (`pyyaml`, `cryptography`).
 
 2. **Agent package**: `llm-agents`' `hermes-agent`, used as-is (re-exported as `packages.${system}.hermes-agent` so both modules and users pick the same build). llm-agents already relaxes the pins that used to force a local override (`prompt_toolkit`, `markdown`).
 

@@ -13,13 +13,13 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "hermes-webui";
-  version = "0.52.735";
+  version = "0.52.757";
 
   src = fetchFromGitHub {
     owner = "nesquena";
     repo = "hermes-webui";
     rev = "v${finalAttrs.version}";
-    hash = "sha256-HzB6wOBJ+9OdpNiTiEW7YiegfAD7Cl7MQF1W0kLA3rc=";
+    hash = "sha256-r0dOJtTVcLZORW5poHJvbsaw9Oppl7XjhlY43nZG9Hc=";
   };
 
   nativeBuildInputs = [ makeWrapper ];
@@ -29,11 +29,13 @@ stdenv.mkDerivation (finalAttrs: {
 
     # Runtime tree mirrors upstream's own packaging (nix/packages.nix in the
     # upstream repo): bootstrap/server/mcp entry points, the managed-agent
-    # startup shim imported by server.py, plus api/ and static/.
+    # startup shim imported by server.py, the malloc-arena cap imported by
+    # server.py before anything else, plus api/ and static/.
     install -d $out/bin $out/share/hermes-webui
     cp --no-preserve=mode -r api static $out/share/hermes-webui/
     cp --no-preserve=mode \
-      bootstrap.py server.py managed_agent_startup.py mcp_server.py requirements.txt \
+      bootstrap.py server.py managed_agent_startup.py startup_memory_limits.py \
+      mcp_server.py requirements.txt \
       $out/share/hermes-webui/
 
     # Upstream reads api/_version.py when there is no .git checkout (which is
