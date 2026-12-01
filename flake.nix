@@ -46,6 +46,9 @@
           hermes-webui = {
             type = "app";
             program = "${self.packages.${system}.hermes-webui}/bin/hermes-webui";
+            meta = {
+              description = "Web interface for Hermes Agent by Nous Research";
+            };
           };
           default = self.apps.${system}.hermes-webui;
         }
